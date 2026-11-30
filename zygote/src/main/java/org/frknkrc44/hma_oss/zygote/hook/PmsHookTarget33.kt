@@ -6,10 +6,12 @@ import android.os.Binder
 import android.os.Build
 import androidx.annotation.RequiresApi
 import com.v7878.unsafe.Reflection.getDeclaredMethod
+import icu.nullptr.hidemyapplist.common.Constants
 import icu.nullptr.hidemyapplist.common.OSUtils
 import org.frknkrc44.hma_oss.zygote.service.SystemServerHook
 import org.frknkrc44.hma_oss.zygote.util.CollectionUtils.firstOrNullWithType
 import org.frknkrc44.hma_oss.zygote.util.CollectionUtils.firstWithType
+import org.frknkrc44.hma_oss.zygote.util.Logcat.logD
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logI
 import org.frknkrc44.hma_oss.zygote.util.ServiceUtils.binderLocalScope
 import org.frknkrc44.hma_oss.zygote.util.ServiceUtils.getPackageNameFromPackageSettings
@@ -136,6 +138,92 @@ open class PmsHookTarget33 : PmsHookTargetBase() {
                     PackageManager.PERMISSION_DENIED
                 )
             }
+
+            loadUidReverseLookupHooks()
         }
+    }
+
+    private fun loadUidReverseLookupHooks() {
+        hooker.apply {
+            // UID -> package name reverse lookups leak the package name of a hidden app,
+            // so they must be filtered like every other package manager query
+            hookBefore(COMPUTER_ENGINE_CLASS, "getNameForUid", 1) { methodName, frame, returnValue ->
+                val targetUid = frame.getArgument(1) as? Int ?: return@hookBefore
+
+                if (isUidQueryHidden(methodName, targetUid)) {
+                    returnValue.result = null
+                }
+            }
+
+            hookBefore(COMPUTER_ENGINE_CLASS, "getPackagesForUid", 1) { methodName, frame, returnValue ->
+                val targetUid = frame.getArgument(1) as? Int ?: return@hookBefore
+
+                if (isUidQueryHidden(methodName, targetUid)) {
+                    returnValue.result = null
+                }
+            }
+
+            hookAfter(COMPUTER_ENGINE_CLASS, "getNamesForUids", 1) { methodName, frame, returnValue ->
+                val uids = frame.getArgument(1) as? IntArray ?: return@hookAfter
+                val names = returnValue.result as? Array<Any?> ?: return@hookAfter
+
+                var changed = false
+
+                for (index in uids.indices) {
+                    if (index >= names.size) break
+
+                    if (names[index] != null && isUidQueryHidden(methodName, uids[index])) {
+                        names[index] = null
+                        changed = true
+                    }
+                }
+
+                if (changed) returnValue.result = names
+            }
+        }
+    }
+
+    private fun isUidQueryHidden(methodName: String, targetUid: Int): Boolean {
+        val callingUid = Binder.getCallingUid()
+
+        if (callingUid == Constants.UID_SYSTEM) return false
+        if (targetUid < ORDINARY_UID_START) return false
+        // an app must always be able to resolve its own uid
+        if (targetUid == callingUid) return false
+        // getPackagesForUidLocal() re-enters the hooked getPackagesForUid()
+        if (uidQueryGuard.get() == true) return false
+
+        uidQueryGuard.set(true)
+
+        try {
+            val targetApp = getPackagesForUidLocal(pms, targetUid).firstOrNull() ?: return false
+
+            val isHidden = if (dataHolder.shouldHideFromUid(callingUid, targetApp) == true) {
+                service.increasePMFilterCount(callingUid)
+                true
+            } else {
+                val caller = getPackagesForUidLocal(pms, callingUid)
+                    .firstOrNull { service.shouldHide(it, targetApp) }
+
+                if (caller != null) {
+                    dataHolder.putShouldHideUidCache(callingUid, caller, targetApp)
+                    service.increasePMFilterCount(caller)
+                }
+
+                caller != null
+            }
+
+            if (isHidden) logD(TAG) { "@$methodName uid query: $callingUid => $targetUid ($targetApp)" }
+
+            return isHidden
+        } finally {
+            uidQueryGuard.set(false)
+        }
+    }
+
+    private companion object {
+        const val ORDINARY_UID_START = 10_000
+
+        val uidQueryGuard = ThreadLocal<Boolean>()
     }
 }
