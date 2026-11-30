@@ -5,10 +5,14 @@
 
 | # | 提交 | 解决的问题 | 改动的文件 | 所在分支 |
 |---|---|---|---|---|
-| 1 | `9d9c06e2` | **调用开销**：每次 PM hook 里的 `getPackagesForUid` 都是一次同步 binder 往返，高频应用列表查询会把 system_server 拖慢。补丁加了 5 秒 TTL、最多 256 条的 `uid -> packages` 缓存。 | `zygote/src/main/java/org/frknkrc44/hma_oss/zygote/util/ServiceUtils.kt` | `perf/calling-apps-cache`，也是 `sync/oss177-patched` 的一部分 |
-| 2 | `8237deb5` | **UID 泄露**：`getNameForUid` / `getPackagesForUid` / `getNamesForUids` 能把 UID 反查成隐藏应用的包名，只要藏不住反查，隐藏就形同虚设。补丁用与其它 PM hook 相同的隐藏规则过滤这三个查询。 | `zygote/src/main/java/org/frknkrc44/hma_oss/zygote/hook/PmsHookTarget33.kt`、`.../util/ZygoteConstants.kt` | `sync/oss177-patched` |
+| 1 | `9d9c06e2` | **调用开销**：每次 PM hook 里的 `getPackagesForUid` 都是一次同步 binder 往返，高频应用列表查询会把 system_server 拖慢。补丁加了 5 秒 TTL、最多 256 条的 `uid -> packages` 缓存。 | `zygote/src/main/java/org/frknkrc44/hma_oss/zygote/util/ServiceUtils.kt` | `perf/calling-apps-cache`，也是 `sync-oss177-patched` 的一部分 |
+| 2 | `8237deb5` | **UID 泄露**：`getNameForUid` / `getPackagesForUid` / `getNamesForUids` 能把 UID 反查成隐藏应用的包名，只要藏不住反查，隐藏就形同虚设。补丁用与其它 PM hook 相同的隐藏规则过滤这三个查询。 | `zygote/src/main/java/org/frknkrc44/hma_oss/zygote/hook/PmsHookTarget33.kt`、`.../util/ZygoteConstants.kt` | `sync-oss177-patched` |
 
 两个补丁互相独立，可以只挑一个。
+
+> 分支名里不要带 `/`：`zygote` 模块会用分支名拼 APK 路径，`sync/oss177-patched`
+> 这种名字会变成 `app/build/outputs/apk/debug/HMA-OSS-sync/oss177-patched-....apk`，
+> 直接导致 `:zygote:copyDebugManagerApp` 找不到文件而编译失败。本仓库用的是 `sync-oss177-patched`。
 
 ## 如何复用（cherry-pick）
 
@@ -36,8 +40,8 @@ git cherry-pick 8237deb5      # 只要「UID 反查隐藏」
 也可以直接从 fork 的分支拉出来用：
 
 ```bash
-git fetch fork sync/oss177-patched
-git merge fork/sync/oss177-patched
+git fetch fork sync-oss177-patched
+git merge fork/sync-oss177-patched
 ```
 
 冲突提示：如果上游改了 `ServiceUtils.kt` 的 `getPackagesForUidLocal`，或改了
