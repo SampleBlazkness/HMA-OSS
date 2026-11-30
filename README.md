@@ -52,3 +52,12 @@ You can contribute translation [here](https://crowdin.com/project/frknkrc44-hma-
 
 ## Update log
 [Reference to the commits page](https://github.com/frknkrc44/HMA-OSS/commits)
+
+## Fork patches (SampleBlazkness)
+This fork adds two patches on top of upstream `master`, both kept on the branch `sync/oss177-patched`:
+
+1. `9d9c06e2` - cache `uid -> packages` in `getCallingApps`, so the PM hooks stop doing a binder round-trip per query.
+2. `8237deb5` - hide UID -> package name reverse lookups (`getNameForUid`, `getPackagesForUid`, `getNamesForUids`).
+
+You do not need to read the diffs: see [PATCHES.md](PATCHES.md) for the one-line cherry-pick commands,
+the covered Android versions and how to verify the patches are running.
