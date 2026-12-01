@@ -6,16 +6,16 @@ import android.os.Binder
 import android.os.Build
 import androidx.annotation.RequiresApi
 import com.v7878.unsafe.Reflection.getDeclaredMethod
-import icu.nullptr.hidemyapplist.common.Constants
 import icu.nullptr.hidemyapplist.common.OSUtils
 import org.frknkrc44.hma_oss.zygote.service.SystemServerHook
 import org.frknkrc44.hma_oss.zygote.util.CollectionUtils.firstOrNullWithType
-import org.frknkrc44.hma_oss.zygote.util.CollectionUtils.firstWithType
+import org.frknkrc44.hma_oss.zygote.util.CollectionUtils.lastOrNullWithType
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logD
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logI
 import org.frknkrc44.hma_oss.zygote.util.ServiceUtils.binderLocalScope
 import org.frknkrc44.hma_oss.zygote.util.ServiceUtils.getPackageNameFromPackageSettings
 import org.frknkrc44.hma_oss.zygote.util.ServiceUtils.getPackagesForUidLocal
+import org.frknkrc44.hma_oss.zygote.util.UidPackageIndex
 import org.frknkrc44.hma_oss.zygote.util.ZLUtils.dumpArgs
 import org.frknkrc44.hma_oss.zygote.util.ZLUtils.getArgument
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.APPS_FILTER_IMPL_CLASS
@@ -125,20 +125,24 @@ open class PmsHookTarget33 : PmsHookTargetBase() {
                 )
             }
 
-            hookBefore(
-                arrayOf(COMPUTER_ENGINE_CLASS, PERMISSION_MANAGER_SERVICE_CLASS),
-                arrayOf("checkUidPermission"),
-            ) { methodName, frame, returnValue ->
-                val uid = frame.dumpArgs().firstWithType<Int>()
+            // checkUidPermission is the only uid-scoped surface that is not a package query: a
+            // caller that cannot resolve a uid still learns from it which permissions that uid
+            // holds. "uid exists but has no package" is exactly the inconsistency detectors look
+            // for, so it has to be filtered wherever it can be answered:
+            //  - IPackageManagerBase is the AIDL implementation, so app -> binder calls land here
+            //    (on Android 14+ ComputerEngine is a snapshot class whose parent is Object, it is
+            //    not on the binder path at all),
+            //  - ComputerEngine answers in-process callers,
+            //  - PermissionManagerService has an (userId, permName, uid) overload, so the uid is
+            //    the last int argument, not the first one.
+            for (clazz in CHECK_UID_PERMISSION_CLASSES) {
+                hookBefore(clazz, "checkUidPermission") { methodName, frame, returnValue ->
+                    val uid = frame.dumpArgs().lastOrNullWithType<Int>() ?: return@hookBefore
 
-                applyPackageHiding(
-                    methodName,
-                    returnValue,
-                    { Binder.getCallingUid() },
-                    { getPackagesForUidLocal(pms, uid).firstOrNull() },
-                    ::getPackagesForUidLocal,
-                    PackageManager.PERMISSION_DENIED
-                )
+                    if (isUidQueryHidden(methodName, uid)) {
+                        returnValue.result = PackageManager.PERMISSION_DENIED
+                    }
+                }
             }
 
             loadUidReverseLookupHooks()
@@ -191,42 +195,46 @@ open class PmsHookTarget33 : PmsHookTargetBase() {
         }
     }
 
+    /**
+     * True when the packages of [targetUid] must stay hidden from the caller that is asking
+     * through [methodName].
+     *
+     * Both sides are resolved from packages.list instead of the package service. Calling back into
+     * getPackagesForUid from here re-enters the very hook that is asking, and the answer of that
+     * nested call depends on the caller identity it happens to carry and on the caller-package
+     * cache, which made this decision flip for a few seconds at a time.
+     */
     private fun isUidQueryHidden(methodName: String, targetUid: Int): Boolean {
         val callingUid = Binder.getCallingUid()
 
-        if (callingUid == Constants.UID_SYSTEM) return false
+        // System, root and every other non-app caller keeps the real answer.
+        if (callingUid < ORDINARY_UID_START) return false
         if (targetUid < ORDINARY_UID_START) return false
         // an app must always be able to resolve its own uid
         if (targetUid == callingUid) return false
-        // getPackagesForUidLocal() re-enters the hooked getPackagesForUid()
-        if (uidQueryGuard.get() == true) return false
 
-        uidQueryGuard.set(true)
+        val callingApps = UidPackageIndex.packages(callingUid)
+        if (callingApps.isEmpty()) return false
 
-        try {
-            val targetApp = getPackagesForUidLocal(pms, targetUid).firstOrNull() ?: return false
-
-            val isHidden = if (dataHolder.shouldHideFromUid(callingUid, targetApp) == true) {
+        for (targetApp in UidPackageIndex.packages(targetUid)) {
+            if (dataHolder.shouldHideFromUid(callingUid, targetApp) == true) {
                 service.increasePMFilterCount(callingUid)
-                true
-            } else {
-                val caller = getPackagesForUidLocal(pms, callingUid)
-                    .firstOrNull { service.shouldHide(it, targetApp) }
 
-                if (caller != null) {
-                    dataHolder.putShouldHideUidCache(callingUid, caller, targetApp)
-                    service.increasePMFilterCount(caller)
-                }
-
-                caller != null
+                logD(TAG) { "@$methodName caller cache: $callingUid => $targetUid ($targetApp)" }
+                return true
             }
 
-            if (isHidden) logD(TAG) { "@$methodName uid query: $callingUid => $targetUid ($targetApp)" }
+            val caller = callingApps.firstOrNull { service.shouldHide(it, targetApp) }
+            if (caller != null) {
+                dataHolder.putShouldHideUidCache(callingUid, caller, targetApp)
+                service.increasePMFilterCount(caller)
 
-            return isHidden
-        } finally {
-            uidQueryGuard.set(false)
+                logD(TAG) { "@$methodName uid query: $caller => $targetUid ($targetApp)" }
+                return true
+            }
         }
+
+        return false
     }
 
     private companion object {
@@ -238,6 +246,10 @@ open class PmsHookTarget33 : PmsHookTargetBase() {
             PACKAGE_MANAGER_INTERNAL_BASE_CLASS,
         )
 
-        val uidQueryGuard = ThreadLocal<Boolean>()
+        val CHECK_UID_PERMISSION_CLASSES = arrayOf(
+            IPACKAGE_MANAGER_BASE_CLASS,
+            COMPUTER_ENGINE_CLASS,
+            PERMISSION_MANAGER_SERVICE_CLASS,
+        )
     }
 }
