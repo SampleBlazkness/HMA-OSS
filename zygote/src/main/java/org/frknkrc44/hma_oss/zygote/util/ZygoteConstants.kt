@@ -7,6 +7,7 @@ object ZygoteConstants {
     const val COMPUTER_CLASS = "com.android.server.pm.Computer"
     const val COMPUTER_ENGINE_CLASS = "com.android.server.pm.ComputerEngine"
     const val IPACKAGE_MANAGER_BASE_CLASS = "com.android.server.pm.IPackageManagerBase"
+    const val PACKAGE_MANAGER_INTERNAL_BASE_CLASS = "com.android.server.pm.PackageManagerInternalBase"
     const val PACKAGE_MANAGER_SERVICE_CLASS = "com.android.server.pm.PackageManagerService"
     const val PMS_COMPUTER_TRACKER_CLASS = $$"com.android.server.pm.PackageManagerService$ComputerTracker"
     const val PMS_COMPUTER_ENGINE_CLASS = $$"com.android.server.pm.PackageManagerService$ComputerEngine"

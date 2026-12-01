@@ -21,6 +21,8 @@ import org.frknkrc44.hma_oss.zygote.util.ZLUtils.getArgument
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.APPS_FILTER_IMPL_CLASS
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.COMPUTER_CLASS
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.COMPUTER_ENGINE_CLASS
+import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.IPACKAGE_MANAGER_BASE_CLASS
+import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.PACKAGE_MANAGER_INTERNAL_BASE_CLASS
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.PERMISSION_MANAGER_SERVICE_CLASS
 import java.lang.reflect.Method
 
@@ -145,40 +147,46 @@ open class PmsHookTarget33 : PmsHookTargetBase() {
 
     private fun loadUidReverseLookupHooks() {
         hooker.apply {
-            // UID -> package name reverse lookups leak the package name of a hidden app,
-            // so they must be filtered like every other package manager query
-            hookBefore(COMPUTER_ENGINE_CLASS, "getNameForUid", 1) { methodName, frame, returnValue ->
-                val targetUid = frame.getArgument(1) as? Int ?: return@hookBefore
+            // UID -> package name reverse lookups leak the package name of a hidden app, so
+            // they are filtered here like every other package manager query. The same methods
+            // exist on the binder side (ComputerEngine / IPackageManagerBase) and on the
+            // in-process side (PackageManagerInternalBase, used by other system services),
+            // so every candidate class is hooked. BulkHooker skips a method that was already
+            // hooked, so nothing is hooked twice.
+            for (clazz in UID_QUERY_CLASSES) {
+                hookBefore(clazz, "getNameForUid", 1) { methodName, frame, returnValue ->
+                    val targetUid = frame.getArgument(1) as? Int ?: return@hookBefore
 
-                if (isUidQueryHidden(methodName, targetUid)) {
-                    returnValue.result = null
-                }
-            }
-
-            hookBefore(COMPUTER_ENGINE_CLASS, "getPackagesForUid", 1) { methodName, frame, returnValue ->
-                val targetUid = frame.getArgument(1) as? Int ?: return@hookBefore
-
-                if (isUidQueryHidden(methodName, targetUid)) {
-                    returnValue.result = null
-                }
-            }
-
-            hookAfter(COMPUTER_ENGINE_CLASS, "getNamesForUids", 1) { methodName, frame, returnValue ->
-                val uids = frame.getArgument(1) as? IntArray ?: return@hookAfter
-                val names = returnValue.result as? Array<Any?> ?: return@hookAfter
-
-                var changed = false
-
-                for (index in uids.indices) {
-                    if (index >= names.size) break
-
-                    if (names[index] != null && isUidQueryHidden(methodName, uids[index])) {
-                        names[index] = null
-                        changed = true
+                    if (isUidQueryHidden(methodName, targetUid)) {
+                        returnValue.result = null
                     }
                 }
 
-                if (changed) returnValue.result = names
+                hookBefore(clazz, "getPackagesForUid", 1) { methodName, frame, returnValue ->
+                    val targetUid = frame.getArgument(1) as? Int ?: return@hookBefore
+
+                    if (isUidQueryHidden(methodName, targetUid)) {
+                        returnValue.result = null
+                    }
+                }
+
+                hookAfter(clazz, "getNamesForUids", 1) { methodName, frame, returnValue ->
+                    val uids = frame.getArgument(1) as? IntArray ?: return@hookAfter
+                    val names = returnValue.result as? Array<Any?> ?: return@hookAfter
+
+                    var changed = false
+
+                    for (index in uids.indices) {
+                        if (index >= names.size) break
+
+                        if (names[index] != null && isUidQueryHidden(methodName, uids[index])) {
+                            names[index] = null
+                            changed = true
+                        }
+                    }
+
+                    if (changed) returnValue.result = names
+                }
             }
         }
     }
@@ -223,6 +231,12 @@ open class PmsHookTarget33 : PmsHookTargetBase() {
 
     private companion object {
         const val ORDINARY_UID_START = 10_000
+
+        val UID_QUERY_CLASSES = arrayOf(
+            COMPUTER_ENGINE_CLASS,
+            IPACKAGE_MANAGER_BASE_CLASS,
+            PACKAGE_MANAGER_INTERNAL_BASE_CLASS,
+        )
 
         val uidQueryGuard = ThreadLocal<Boolean>()
     }
