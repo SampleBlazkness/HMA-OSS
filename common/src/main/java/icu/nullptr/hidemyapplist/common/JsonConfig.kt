@@ -62,18 +62,6 @@ data class JsonConfig(
     var skipSystemAppDataIsolation: Boolean = true,
 
     /**
-     * Enable WebView protection to prevent some crashes caused by misconfigurations
-     * for WebView or Browser apps
-     */
-    var webViewProtection: Boolean = true,
-
-    /**
-     * Enable ignorance of brand-level protections
-     * It will be used in app data isolation for now
-     */
-    var ignoreBrandProtections: Boolean = false,
-
-    /**
      * This config will be applied for ALL of new apps when enabled
      *
      * null means do not apply a default config
@@ -120,8 +108,10 @@ data class JsonConfig(
         /**
          * Setting replacements inside of this settings template
          */
-        val settingsList: Set<ReplacementItem>
+        val settingsList: MutableSet<ReplacementItem> = mutableSetOf(),
     ) {
+        val size get() = settingsList.size
+
         override fun toString() = encoder.encodeToString(this)
     }
 
@@ -197,6 +187,11 @@ data class JsonConfig(
          * from the global settings preset list
          */
         var applySettingsPresets: MutableSet<String> = mutableSetOf(),
+
+        /**
+         * A list of extra settings for per-app, added as a template
+         */
+        var extraSettings: SettingsTemplate = SettingsTemplate(),
 
         /**
          * Extra hidden/unhidden apps list, depends on `useWhitelist`

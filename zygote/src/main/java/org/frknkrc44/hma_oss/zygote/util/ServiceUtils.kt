@@ -5,6 +5,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Binder
 import android.os.Build
+import android.os.SystemClock
 import android.os.IBinder
 import android.os.RemoteException
 import android.os.ServiceManager
@@ -14,7 +15,6 @@ import android.system.OsConstants
 import icu.nullptr.hidemyapplist.common.Constants
 import icu.nullptr.hidemyapplist.common.JsonConfig
 import icu.nullptr.hidemyapplist.common.PropertyUtils
-import icu.nullptr.hidemyapplist.common.Utils.binderLocalScope
 import icu.nullptr.hidemyapplist.common.Utils.containsMultiple
 import icu.nullptr.hidemyapplist.common.Utils.getPackageInfoCompat
 import org.frknkrc44.hma_oss.common.BuildConfig
@@ -22,13 +22,22 @@ import org.frknkrc44.hma_oss.zygote.Magic
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logE
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logI
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logV
-import org.frknkrc44.hma_oss.zygote.util.ZLUtils.callMethod
+import org.frknkrc44.hma_oss.zygote.util.Logcat.logW
 import org.frknkrc44.hma_oss.zygote.util.ZLUtils.findField
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 object ServiceUtils {
     private const val TAG = "ServiceUtils"
     private val fileFlags = OsConstants.R_OK or OsConstants.W_OK
+
+    // uid -> packages cache. PackageManagerService's per-query hook used to do a
+    // synchronous getPackagesForUid() binder call for every query, even when the
+    // result was identical; that showed up as a measurable PM query latency delta.
+    private const val CALLING_APPS_TTL_MS = 5_000L
+    private const val CALLING_APPS_CACHE_MAX = 256
+    private class CallingAppsEntry(val at: Long, val apps: Array<String>)
+    private val callingAppsCache = ConcurrentHashMap<Int, CallingAppsEntry>()
 
     @Throws(InterruptedException::class)
     fun waitForService(name: String?): IBinder? {
@@ -46,30 +55,52 @@ object ServiceUtils {
         return service
     }
 
+    private val packageNameAccessors = ConcurrentHashMap<Class<*>, (Any) -> String?>()
+
     fun getPackageNameFromPackageSettings(packageSettings: Any?): String? {
         if (packageSettings == null) return null
 
-        return try {
-            callMethod(packageSettings, "getPackageName") as? String
-        } catch (_: Throwable) {
-            runCatching {
-                findField(
-                    packageSettings::class.java,
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "mName" else "name"
-                )?.apply { isAccessible = true }?.get(packageSettings) as? String
-            }.getOrNull()
+        val accessor = packageNameAccessors.getOrPut(packageSettings.javaClass) {
+            resolvePackageNameAccessor(packageSettings.javaClass)
         }
+        return runCatching { accessor(packageSettings) }.getOrNull()
     }
 
-    fun getCallingApps(pms: IPackageManager): Array<String> {
-        return getCallingApps(pms, Binder.getCallingUid())
+    private fun resolvePackageNameAccessor(clazz: Class<*>): (Any) -> String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val method = runCatching { clazz.getMethod("getPackageName") }.getOrNull()
+            if (method != null) {
+                return { method.invoke(it) as? String }
+            }
+
+            logW(TAG) { "@resolvePackageNameAccessor: Cannot find the accessor, trying alt method" }
+        }
+
+        val name = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "mName" else "name"
+        val field = findField(clazz, name)?.takeIf { it.type == String::class.java }
+        if (field != null) {
+            return { field.get(it) as? String }
+        }
+
+        logE(TAG) { "@resolvePackageNameAccessor: Cannot find the accessor, all attempts failed" }
+        return { null }
     }
 
-    fun getCallingApps(pms: IPackageManager, callingUid: Int): Array<String> {
+    fun getPackagesForUidLocal(pms: IPackageManager, callingUid: Int = Binder.getCallingUid()): Array<String> {
         if (callingUid == Constants.UID_SYSTEM) return arrayOf()
-        return binderLocalScope {
+
+        val now = SystemClock.elapsedRealtime()
+        callingAppsCache[callingUid]?.let {
+            if (now - it.at < CALLING_APPS_TTL_MS) return it.apps
+        }
+
+        val apps = binderLocalScope {
             pms.getPackagesForUid(callingUid)
         } ?: arrayOf()
+
+        if (callingAppsCache.size >= CALLING_APPS_CACHE_MAX) callingAppsCache.clear()
+        callingAppsCache[callingUid] = CallingAppsEntry(now, apps)
+        return apps
     }
 
     fun findAndVerifyAppSignature(pms: IPackageManager): Int {
@@ -151,5 +182,14 @@ object ServiceUtils {
         } catch (_: Throwable) {}
 
         throw RemoteException("${file.absolutePath} is not accessible by the current UID")
+    }
+
+    fun <T> binderLocalScope(block: () -> T): T {
+        val identity = Binder.clearCallingIdentity()
+        return try {
+            block()
+        } finally {
+            Binder.restoreCallingIdentity(identity)
+        }
     }
 }

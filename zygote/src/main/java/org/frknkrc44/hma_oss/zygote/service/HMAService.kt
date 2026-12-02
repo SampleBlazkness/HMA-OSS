@@ -6,11 +6,11 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.IPackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.FileObserver
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
 import android.provider.Settings
 import icu.nullptr.hidemyapplist.common.AppPresets
-import icu.nullptr.hidemyapplist.common.CollectionUtils.removeIf
 import icu.nullptr.hidemyapplist.common.Constants
 import icu.nullptr.hidemyapplist.common.Constants.PARCEL_TYPE_CONFIG
 import icu.nullptr.hidemyapplist.common.Constants.PARCEL_TYPE_LOG
@@ -20,7 +20,6 @@ import icu.nullptr.hidemyapplist.common.JsonConfig
 import icu.nullptr.hidemyapplist.common.PresetCache
 import icu.nullptr.hidemyapplist.common.RiskyPackageUtils
 import icu.nullptr.hidemyapplist.common.SettingsPresets
-import icu.nullptr.hidemyapplist.common.Utils.binderLocalScope
 import icu.nullptr.hidemyapplist.common.Utils.cleanRemnantsFromConfig
 import icu.nullptr.hidemyapplist.common.Utils.conflictedModules
 import icu.nullptr.hidemyapplist.common.Utils.encoder
@@ -47,9 +46,9 @@ import org.frknkrc44.hma_oss.zygote.hook.PmsHookTarget31
 import org.frknkrc44.hma_oss.zygote.hook.PmsHookTarget33
 import org.frknkrc44.hma_oss.zygote.hook.PmsHookTarget34
 import org.frknkrc44.hma_oss.zygote.hook.PmsPackageEventsHook
+import org.frknkrc44.hma_oss.zygote.hook.UsageStatsHook
 import org.frknkrc44.hma_oss.zygote.hook.ZygoteHook
-import org.frknkrc44.hma_oss.zygote.util.BrowserUtils.getDefaultBrowser
-import org.frknkrc44.hma_oss.zygote.util.BrowserUtils.getWebviewProvider
+import org.frknkrc44.hma_oss.zygote.util.ActivityManagerUtils
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logD
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logE
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logI
@@ -58,14 +57,16 @@ import org.frknkrc44.hma_oss.zygote.util.Logcat.logWithLevel
 import org.frknkrc44.hma_oss.zygote.util.PackageManagerUtils.findApp
 import org.frknkrc44.hma_oss.zygote.util.PackageManagerUtils.getLaunchIntentForPackageAsUser
 import org.frknkrc44.hma_oss.zygote.util.PackageManagerUtils.isConflictingModuleInstalled
+import org.frknkrc44.hma_oss.zygote.util.ServiceUtils.binderLocalScope
 import org.frknkrc44.hma_oss.zygote.util.ServiceUtils.ensureFileIsRW
 import org.frknkrc44.hma_oss.zygote.util.ServiceUtils.findAndVerifyAppSignature
 import org.frknkrc44.hma_oss.zygote.util.UserManagerUtils
-import rikka.hidden.compat.ActivityManagerApis
 import java.io.File
+import java.io.IOException
 import java.lang.reflect.Modifier
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.path.Path
 
 class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
@@ -91,6 +92,12 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
     private lateinit var oldLogFile: File
     private lateinit var moduleStatusFile: File
 
+    private lateinit var configFileListener: FileObserver
+
+    @Volatile
+    private var writtenByManager = false
+
+    private val presetCacheLock = Any()
     private val configLock = Any()
     private val loggerLock = Any()
     val systemApps = mutableSetOf<String>()
@@ -98,8 +105,7 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
     internal var appUid = 0
         private set
 
-    var config = JsonConfig().apply { detailLog = true }
-        private set
+    private var config = AtomicReference(JsonConfig())
 
     init {
         managerWorkMode = if (pms.isConflictingModuleInstalled()) {
@@ -109,40 +115,63 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
             Constants.MANAGER_WORK_MODE_LOADING
         }
 
-        searchDataDir()
-        saveModuleStatus()
         UserService.service = this
-        loadFilterCount()
-        loadConfig()
 
-        appUid = findAndVerifyAppSignature(pms)
+        if (searchDataDir()) {
+            loadFilterCount()
+            reloadConfigFromFile()
 
-        if (managerWorkMode != Constants.MANAGER_WORK_MODE_NO_HOOKS) {
-            installHooks()
+            appUid = findAndVerifyAppSignature(pms)
+            saveModuleStatus()
 
-            if (hooker.hooksWasCrashed) {
-                managerWorkMode = Constants.MANAGER_WORK_MODE_CRASHED
-            } else {
-                AppPresets.instance.loggerFunction = { level, msg ->
-                    logWithLevel(level, "AppPresets", msg = msg)
+            if (managerWorkMode != Constants.MANAGER_WORK_MODE_NO_HOOKS) {
+                installHooks()
+
+                if (hooker.hooksWasCrashed) {
+                    managerWorkMode = Constants.MANAGER_WORK_MODE_CRASHED
+                } else {
+                    AppPresets.instance.loggerFunction = { level, msg ->
+                        logWithLevel(level, "AppPresets", msg = msg)
+                    }
+                    loadPresetCache()
+
+                    configFileListener = object : FileObserver(configFile, CLOSE_WRITE or ATTRIB) {
+                        override fun onEvent(event: Int, path: String?) {
+                            if (writtenByManager) {
+                                writtenByManager = false
+                                return
+                            }
+
+                            reloadConfigFromFile()
+                        }
+                    }
+                    configFileListener.startWatching()
+
+                    managerWorkMode = Constants.MANAGER_WORK_MODE_OK
                 }
-                loadPresetCache()
 
-                managerWorkMode = Constants.MANAGER_WORK_MODE_OK
+                saveModuleStatus()
             }
 
-            saveModuleStatus()
-        }
+            logI(TAG) { "HMA service initialized in mode $managerWorkMode" }
+        } else {
+            logE(TAG) { "A fatal error occurred while loading the data directory" }
 
-        logI(TAG) { "HMA service initialized in mode $managerWorkMode" }
+            managerWorkMode = Constants.MANAGER_WORK_MODE_CRASHED
+
+            appUid = findAndVerifyAppSignature(pms)
+        }
     }
 
-    private fun searchDataDir() {
+    private fun searchDataDir() = try {
         File("/data/system").list()?.forEach {
             if (it.startsWith("hide_my_applist")) {
                 if (!this::dataDir.isInitialized) {
                     val newDir = File("/data/misc/$it")
-                    File("/data/system/$it").renameTo(newDir)
+                    val oldDir = File("/data/system/$it")
+                    if(!oldDir.renameTo(newDir)) {
+                        throw IOException("Rename failed, from $oldDir to $newDir")
+                    }
                     dataDir = newDir.path
                 } else {
                     File("/data/system/$it").deleteRecursively()
@@ -174,6 +203,15 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
         oldLogFile = File(logDir, "old.log")
         moduleStatusFile = File(dataDir, "status.json")
 
+        // remove the old filter count
+        File("$dataDir/filter_count").also {
+            try {
+                if (it.exists()) it.delete()
+            } catch (cause: Throwable) {
+                logW(TAG, cause) { "Failed to delete filter count, skip it" }
+            }
+        }
+
         clearLogs()
 
         logcatAvailable = true
@@ -189,6 +227,12 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
         } catch (cause: Throwable) {
             logE(TAG, cause) { "An error occurred while copying the map file" }
         }
+
+        true
+    } catch (cause: Throwable) {
+        logE(TAG, cause) { "An error occurred while initializing dirs and stopping to load!" }
+
+        false
     }
 
     fun saveModuleStatus() {
@@ -203,43 +247,6 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
         } catch (cause: Throwable) {
             logE(TAG, cause) { "An error occurred while writing the status JSON" }
         }
-    }
-
-    private fun loadConfig() {
-        // remove the old filter count
-        File("$dataDir/filter_count").also {
-            try {
-                if (it.exists()) it.delete()
-            } catch (cause: Throwable) {
-                logW(TAG, cause) { "Failed to delete filter count, skip it" }
-            }
-        }
-
-        if (!configFile.exists()) {
-            logI(TAG) { "Config file not found" }
-            return
-        }
-
-        val loading = try {
-            val json = configFile.readText()
-            JsonConfig.parse(json)
-        } catch (cause: Throwable) {
-            logW(TAG, cause) { "Failed to parse config json, skip it" }
-
-            config
-        }
-
-        if (loading.configVersion != BuildConfig.CONFIG_VERSION) {
-            logW(TAG) { "Config version mismatch, need to reload" }
-            return
-        }
-
-        if (config != loading) {
-            loading.cleanRemnantsFromConfig()
-            config = loading
-        }
-
-        logI(TAG) { "Config loaded" }
     }
 
     private fun loadFilterCount() {
@@ -322,6 +329,7 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
         frameworkHooks.add(ContentProviderHook())
         frameworkHooks.add(ImmHook())
         frameworkHooks.add(ZygoteHook())
+        frameworkHooks.add(UsageStatsHook())
 
         frameworkHooks.forEach(IFrameworkHook::load)
         logI(TAG) { "Hooks installed" }
@@ -351,27 +359,40 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
         caller, amount, FilterHolder.FilterType.OTHERS, ::writeFilterCount
     )
 
-    fun isHookEnabled(packageName: String?) = config.scope.containsKey(packageName)
+    fun getConfig() = config.get()!!
 
-    fun isAnySettingsReplacementsEnabled(packageName: String?) = config.scope[packageName]?.let {
-        it.applySettingsPresets.isNotEmpty() || it.applySettingTemplates.isNotEmpty()
+    fun getScope(packageName: String?) = getConfig().scope[packageName]
+
+    fun isHookEnabled(packageName: String?) = getScope(packageName) != null
+
+    fun isAnySettingsReplacementsEnabled(packageName: String?) = getScope(packageName)?.let {
+        it.applySettingsPresets.isNotEmpty() ||
+                it.applySettingTemplates.isNotEmpty() ||
+                it.extraSettings.settingsList.isNotEmpty()
     } ?: false
 
     fun isAppDataIsolationExcluded(packageName: String?) =
-        config.scope[packageName]?.excludeVoldIsolation ?: false
+        getScope(packageName)?.excludeVoldIsolation ?: false
 
     fun getSpoofedSetting(caller: String?, name: String?, database: String): ReplacementItem? {
         if (caller == null || name == null) return null
 
-        val templates = getEnabledSettingsTemplates(caller)
-        val replacement = config.settingsTemplates.firstNotNullOfOrNull { (key, value) ->
+        val appConfig = getScope(caller) ?: return null
+
+        val extraReplacement = appConfig.extraSettings.settingsList.firstOrNull {
+            it.name == name && it.database == database
+        }
+        if (extraReplacement != null) return extraReplacement
+
+        val templates = appConfig.applySettingTemplates
+        val replacement = getConfig().settingsTemplates.firstNotNullOfOrNull { (key, value) ->
             if (key in templates) value.settingsList.firstOrNull {
                 it.name == name && it.database == database
             } else null
         }
         if (replacement != null) return replacement
 
-        val presets = getEnabledSettingsPresets(caller)
+        val presets = appConfig.applySettingsPresets
         if (presets.isNotEmpty()) {
             for (presetName in presets) {
                 val preset = SettingsPresets.instance.getPresetByName(presetName)
@@ -383,41 +404,34 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
         return null
     }
 
-    fun getEnabledSettingsTemplates(caller: String?) =
-        config.scope[caller]?.applySettingTemplates ?: setOf()
-
-    fun getEnabledSettingsPresets(caller: String?) =
-        config.scope[caller]?.applySettingsPresets ?: setOf()
-
     fun isAppInGMSIgnoredPackages(caller: String, query: String) =
         (caller in Constants.gmsPackages) && RiskyPackageUtils.instance.appHasGMSConnection(query)
 
-    fun shouldHide(caller: String?, query: String?, userId: Int): Boolean {
+    fun shouldHide(caller: String?, query: String?): Boolean {
         if (caller == null || query == null) return false
         if (caller == BuildConfig.APP_PACKAGE_NAME) return false
         if (caller in Constants.packagesShouldNotHide || query in Constants.packagesShouldNotHide) return false
         if (caller == query) return false
+
+        val config = getConfig()
         val appConfig = config.scope[caller] ?: return false
 
-        if (config.webViewProtection) {
-            // check for current webview
-            val webviewProvider = getWebviewProvider()
-            if (webviewProvider == caller || webviewProvider == query) return false
+        return shouldHideInt(caller, query, appConfig, config)
+    }
 
-            // check for current browser
-            val currentBrowser = getDefaultBrowser(pmn, userId)
-            if (currentBrowser == caller || currentBrowser == query) return false
-        }
-
+    private fun shouldHideInt(
+        caller: String,
+        query: String,
+        appConfig: JsonConfig.AppConfig,
+        config: JsonConfig,
+    ): Boolean {
         if (query in appConfig.extraAppList) return !appConfig.useWhitelist
         if (query in appConfig.extraOppositeAppList) return appConfig.useWhitelist
 
         for (tplName in appConfig.applyTemplates) {
             val tpl = config.templates[tplName] ?: continue
             if (query in tpl.appList) {
-                if (isAppInGMSIgnoredPackages(caller, query)) return false
-
-                return !appConfig.useWhitelist
+                return !isAppInGMSIgnoredPackages(caller, query) && !appConfig.useWhitelist
             }
         }
 
@@ -442,25 +456,28 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
     }
 
     fun getRestrictedZygotePermissions(caller: String?) =
-        config.scope[caller]?.restrictedZygotePermissions
+        getScope(caller)?.restrictedZygotePermissions
 
-    fun shouldHideActivityLaunch(caller: String?, query: String?, userId: Int): Boolean {
+    fun shouldHideActivityLaunch(caller: String?, query: String?): Boolean {
+        if (caller == null || query == null) return false
+        if (caller == BuildConfig.APP_PACKAGE_NAME) return false
+        if (caller in Constants.packagesShouldNotHide || query in Constants.packagesShouldNotHide) return false
+        if (caller == query) return false
+
+        val config = getConfig()
         val appConfig = config.scope[caller]
-        if (appConfig != null && shouldHide(caller, query, userId)) {
-            return if (appConfig.invertActivityLaunchProtection) {
-                config.disableActivityLaunchProtection
-            } else {
-                !config.disableActivityLaunchProtection
-            }
-        }
 
-        return false
+        return appConfig != null && shouldHideInt(caller, query, appConfig, config) && if (appConfig.invertActivityLaunchProtection) {
+            config.disableActivityLaunchProtection
+        } else {
+            !config.disableActivityLaunchProtection
+        }
     }
 
     fun shouldHideInstallationSource(caller: String?, query: String?, callingUser: Int): Int {
         if (caller == null || query == null) return Constants.FAKE_INSTALLATION_SOURCE_DISABLED
         if (caller == BuildConfig.APP_PACKAGE_NAME) return Constants.FAKE_INSTALLATION_SOURCE_DISABLED
-        val appConfig = config.scope[caller] ?: return Constants.FAKE_INSTALLATION_SOURCE_DISABLED
+        val appConfig = getScope(caller) ?: return Constants.FAKE_INSTALLATION_SOURCE_DISABLED
         if (!appConfig.hideInstallationSource) return Constants.FAKE_INSTALLATION_SOURCE_DISABLED
         logD(TAG) { "@shouldHideInstallationSource $caller: $query" }
         if (caller == query && appConfig.excludeTargetInstallationSource) return Constants.FAKE_INSTALLATION_SOURCE_DISABLED
@@ -494,52 +511,73 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
         return true
     }
 
-    fun addLog(parsedMsg: String) {
-        if (!ensureManagerWorkModeOK(true)) return
+    fun addLog(parsedMsg: String) = runCatching {
+        if (!ensureManagerWorkModeOK(true)) return@runCatching
 
         synchronized(loggerLock) {
-            if (!logcatAvailable) return
-            if (logFile.length() / 1024 > config.maxLogSize) clearLogs()
+            if (!logcatAvailable) return@runCatching
+            if (logFile.length() / 1024 > getConfig().maxLogSize) clearLogs()
             logFile.appendText(parsedMsg)
         }
     }
 
-    fun writeConfig(json: String) {
+    private fun writeConfig(json: String, lock: Boolean = true) {
         if (!ensureManagerWorkModeOK()) return
 
-        synchronized(configLock) {
-            try {
-                val newConfig = JsonConfig.parse(json)
-                newConfig.cleanRemnantsFromConfig()
-                if (newConfig.configVersion != BuildConfig.CONFIG_VERSION) {
-                    logW(TAG) { "Sync config: version mismatch, need reboot" }
-                    return
-                }
-                config = newConfig
-                ensureFileIsRW(configFile, true)
-                configFile.writeText(json)
-                dataHolder.clearUidCache()
-
-                // remove filter counts for apps if they are not in config
-                dataHolder.filterHolder
-                    .filterCounts.removeIf { key, _ -> !config.scope.containsKey(key) }
-                logD(TAG) { "Config synced" }
-            } catch (cause: Throwable) {
-                logE(TAG, cause) { "An error occurred while writing config" }
+        if (lock) {
+            synchronized(configLock) {
+                writeConfigInt(json)
             }
+        } else {
+            writeConfigInt(json)
         }
 
         writeFilterCount(true)
+
+        writtenByManager = false
+    }
+
+    private fun writeConfigInt(json: String) {
+        try {
+            val newConfig = JsonConfig.parse(json)
+            newConfig.cleanRemnantsFromConfig()
+            if (newConfig.configVersion != BuildConfig.CONFIG_VERSION) {
+                logW(TAG) { "Sync config: version mismatch, need reboot" }
+                return
+            }
+
+            ensureFileIsRW(configFile, true)
+            writtenByManager = true
+
+            val tempConfig = File("$configFile.tmp")
+            tempConfig.writeText(json)
+            if (!tempConfig.renameTo(configFile)) {
+                logE(TAG) { "Sync config failed due to I/O issues, the old config remained active" }
+                return
+            }
+
+            // clear uid cache
+            dataHolder.clearUidCache()
+
+            config.set(newConfig)
+
+            // remove filter counts for apps if they are not in config
+            dataHolder.removeFilterCountsNotIn(newConfig.scope.keys)
+
+            logD(TAG) { "Config synced" }
+        } catch (cause: Throwable) {
+            logE(TAG, cause) { "An error occurred while writing config" }
+        }
     }
 
     private fun writeFilterCount(force: Boolean = false) {
         if (!ensureManagerWorkModeOK()) return
 
-        synchronized(configLock) {
-            if (!force && dataHolder.filterHolder.totalCount % 100 != 0) {
-                return
-            }
+        if (!force && dataHolder.totalFilterCount % 100 != 0) {
+            return
+        }
 
+        synchronized(configLock) {
             try {
                 ensureFileIsRW(filterCountFile, true)
                 filterCountFile.writeText(detailedFilterStats)
@@ -550,9 +588,9 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
         }
     }
 
-    override fun getServiceVersion() = BuildConfig.SERVICE_VERSION
+    override fun getServiceVersion() = BuildConfig.APP_VERSION_CODE
 
-    override fun getFilterCount() = dataHolder.filterHolder.totalCount
+    override fun getFilterCount() = dataHolder.totalFilterCount
 
     override fun clearLogs() {
         if (!ensureManagerWorkModeOK()) return
@@ -580,19 +618,32 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
                      * - Ignore for the package updates
                      * - Ignore when the target app had a config
                      */
-                    val isDefConfigApplied = config.defaultConfig != null &&
+                    val isDefConfigApplied = synchronized(configLock) {
+                        val cache = getConfig()
+                        if (cache.defaultConfig != null &&
                             packageName != BuildConfig.APP_PACKAGE_NAME &&
                             extras?.getBoolean(Intent.EXTRA_REPLACING) != true &&
-                            config.scope.putIfAbsent(packageName, config.defaultConfig!!) == null
+                            !cache.scope.containsKey(packageName)) {
+                            config.set(cache.copy(scope = LinkedHashMap(cache.scope).apply {
+                                put(packageName, cache.defaultConfig!!)
+                            }))
+
+                            true
+                        } else {
+                            false
+                        }
+                    }
 
                     if (isDefConfigApplied) {
-                        writeConfig(config.toString())
+                        writeConfig(getConfig().toString())
                     }
 
                     // Handle app presets
                     handlePackageAdded(pms, packageName) { preset ->
-                        if (dataHolder.addIntoPresetCache(preset, packageName)) {
-                            writePresetCache()
+                        synchronized(presetCacheLock) {
+                            if (dataHolder.addIntoPresetCache(preset, packageName)) {
+                                writePresetCache()
+                            }
                         }
                     }
                 }
@@ -613,8 +664,10 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
                         var removedFromPresets = false
 
                         handlePackageRemoved(packageName) { preset ->
-                            if (dataHolder.removeFromPresetCache(preset, packageName)) {
-                                removedFromPresets = true
+                            synchronized(presetCacheLock) {
+                                if (dataHolder.removeFromPresetCache(preset, packageName)) {
+                                    removedFromPresets = true
+                                }
                             }
                         }
 
@@ -633,7 +686,7 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
     override fun forceStop(packageName: String?, userId: Int) {
         binderLocalScope {
             try {
-                ActivityManagerApis.forceStopPackage(packageName, userId)
+                ActivityManagerUtils.forceStopPackage(packageName!!, userId)
             } catch (cause: Throwable) {
                 logE(TAG, cause) { "An error occurred while force stopping the package" }
             }
@@ -688,12 +741,14 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
         AppPresets.instance.reloadPresets(apps, fromScratch)
         logI(TAG) { "All presets are loaded" }
 
-        dataHolder.presetCache = AppPresets.instance.exportCache()
+        synchronized(presetCacheLock) {
+            dataHolder.presetCache = AppPresets.instance.exportCache()
+        }
 
         writePresetCache()
     }
 
-    fun writePresetCache() {
+    fun writePresetCache() = synchronized(presetCacheLock) {
         try {
             ensureFileIsRW(presetCacheFileNew, true)
             presetCacheFileNew.writeText(dataHolder.presetCache.toString())
@@ -705,12 +760,10 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
 
     override fun reloadPresetsFromScratch() = reloadPresets(true)
 
-    override fun getDetailedFilterStats() = dataHolder.filterHolder.toString()
+    override fun getDetailedFilterStats() = dataHolder.getDetailedFilterStats()
 
     override fun clearFilterStats() {
-        synchronized(configLock) {
-            dataHolder.filterHolder.filterCounts.clear()
-        }
+        dataHolder.clearFilterCounts()
 
         writeFilterCount(true)
     }
@@ -721,14 +774,8 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
         val hookList = mutableListOf<String>()
 
         for ((className, hookElements) in hooker.hooks) {
-            for (element in hookElements) {
-                hookList.add(
-                    JsonConfig.HookItem(
-                        className,
-                        element.methodName,
-                        element.argumentCount,
-                    ).toString()
-                )
+            for ((_, methodName, argumentCount) in hookElements) {
+                hookList.add(JsonConfig.HookItem(className, methodName, argumentCount).toString())
             }
         }
 
@@ -768,7 +815,7 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
         if (pkgInfo.applicationInfo?.enabled == true) {
             val intentToLaunch = getLaunchIntentForPackageAsUser(packageName, userId)
             if (intentToLaunch != null) {
-                ActivityManagerApis.startActivity(intentToLaunch, null, userId)
+                ActivityManagerUtils.startActivity(intentToLaunch, userId)
             } else {
                 throw RemoteException("No main activity found to launch this app")
             }
@@ -796,22 +843,42 @@ class HMAService(val pms: IPackageManager, val pmn: Any?) : IHMAService.Stub() {
         val dataFile = getDataFile() ?: return false
 
         val bytes = dataFile.readBytes()
-        configFile.writeBytes(bytes)
+        synchronized(configLock) { configFile.writeBytes(bytes) }
 
         return true
     }
 
-    override fun reloadConfigFromFile() {
-        val loading = runCatching {
-            assert(configFile.exists())
-            val json = configFile.readText()
-            JsonConfig.parse(json)
-        }.getOrElse {
-            logE(TAG, it) { "Failed to parse config.json" }
-            return
+    override fun reloadConfigFromFile() = synchronized(configLock) {
+        if (!configFile.exists()) {
+            logI(TAG) { "Config file not found" }
+            return@synchronized
         }
 
-        config = loading
+        val loading = try {
+            ensureFileIsRW(configFile, true)
+            val json = configFile.readText()
+            JsonConfig.parse(json)
+        } catch (cause: Throwable) {
+            logW(TAG, cause) { "Failed to parse config json, skip it" }
+
+            getConfig()
+        }
+
+        var cache = getConfig()
+        if (cache != loading) {
+            loading.cleanRemnantsFromConfig()
+            config.set(loading)
+            cache = loading
+        }
+
+        if (cache.configVersion != BuildConfig.CONFIG_VERSION) {
+            logW(TAG) { "Config version mismatched, trying to change it" }
+
+            writeConfig(getConfig().copy(
+                configVersion = BuildConfig.CONFIG_VERSION).toString(), false)
+        }
+
+        logI(TAG) { "Config loaded" }
     }
 
     override fun getUserProfiles() = binderLocalScope { UserManagerUtils.userIds }

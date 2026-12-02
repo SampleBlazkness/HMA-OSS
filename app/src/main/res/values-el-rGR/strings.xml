@@ -11,9 +11,7 @@
     <string name="title_app_settings">Ρυθμίσεις εφαρμογής</string>
     <string name="title_about">Σχετικά</string>
     <string name="title_about_fork">Σχετικά με αυτό το fork</string>
-    <string name="do_not_dual">Μην εγκαταστήσεις το HMA στον δευτερεύων χρήστη</string>
     <string name="show_crash_log">Εμφάνιση αρχείου καταγραφής σφαλμάτων</string>
-    <string name="config_damaged">Το αρχείο διαμόρφωσης είναι κατεστραμμένο. Παρακαλώ καθαρίστε τα δεδομένα της εφαρμογής</string>
     <string name="edit_list">Επεξεργασία λίστας</string>
     <string name="delete">Διαγραφή</string>
     <string name="enabled">Ενεργοποιημένο</string>
@@ -40,16 +38,11 @@
     <string name="home_xposed_service_off">Η υπηρεσία συστήματος δεν εκτελείται</string>
     <string name="home_xposed_filter_count">Το HMA-OSS έχει φιλτράρει συνολικά %d αιτήματα</string>
     <string name="home_manage">Διαχείριση</string>
-    <string name="home_detection_test">Δοκιμή εντοπισμού</string>
-    <string name="home_download_test_app_title">Λήψη δοκιμαστικής εφαρμογής</string>
-    <string name="home_download_test_app_message">Έχουμε αναπτύξει μια ξεχωριστή εφαρμογή δοκιμής ανίχνευσης και μεταφέραμε τη δοκιμή ανίχνευσης σε αυτήν. Θέλετε να την κατεβάσετε τώρα;</string>
     <string name="home_backup_and_restore">Αντίγραφο ασφαλείας &amp; Επαναφορά</string>
     <string name="home_backup_config">Αντίγραφο ασφαλείας διαμόρφωσης</string>
     <string name="home_restore_config">Επαναφορά διαμόρφωσης</string>
     <string name="home_import_successful">Επιτυχής εισαγωγή</string>
     <string name="home_import_failed">Αποτυχία εισαγωγής</string>
-    <string name="home_import_app_version_too_old">Η έκδοση ενότητας είναι χαμηλότερη από το αντίγραφο</string>
-    <string name="home_import_backup_version_too_old">Το αντίγραφο ασφαλείας είναι πολύ παλιό</string>
     <string name="home_import_file_damaged">Το αντίγραφο ασφαλείας είναι καταστραμμένο</string>
     <string name="home_export_failed">Αποτυχία εξαγωγής</string>
     <string name="home_exported">Το αντίγραφο διαμόρφωσης αποθηκεύτηκε</string>
@@ -105,6 +98,7 @@
     <string name="app_preset_using">Χρήση %d προεπιλογών</string>
     <string name="app_settings_preset_using">Χρήση %d προεπιλογών ρυθμίσεων</string>
     <string name="app_settings_template_using">Χρήση %d προτύπων ρυθμίσεων</string>
+    <string name="app_extra_settings_count">%d additional settings applied</string>
     <string name="app_extra_apps_visible_count">%d πρόσθετες ορατές εφαρμογές</string>
     <string name="app_extra_apps_invisible_count">%d πρόσθετες αόρατες εφαρμογές</string>
     <string name="app_warning_risky_package_title">Επικίνδυνο πακέτο</string>
@@ -168,7 +162,6 @@
     <string name="settings_vold_app_data_isolation">Απομόνωση δεδομένων εφαρμογής Vold</string>
     <string name="settings_warning">Προειδοποίηση</string>
     <string name="settings_vold_warning">Αυτό θα ενεργοποιήσει μια λειτουργία AOSP η οποία θα απομονώσει τον εξωτερικό ιδιωτικό κατάλογο αποθήκευσης της εφαρμογής. Αυτό μπορεί να βοηθήσει στη βελτίωση της απόκρυψης εφαρμογών, ενώ μπορεί να προκαλέσει προβλήματα σταθερότητας. Αυτή η λειτουργία ενδέχεται να σταματήσει να λειτουργεί ανά πάσα στιγμή, καθώς εγκαταλείπεται στο AOSP.</string>
-    <string name="settings_change_require_root">Η αλλαγή απαιτεί δικαιώματα root</string>
     <string name="settings_need_reboot">Η αλλαγή απαιτεί επανεκκίνηση</string>
     <string name="settings_permission_denied">Η άδεια απορρίφθηκε</string>
     <string name="settings_force_mount_data">Επιβολή απομόνωσης δεδομένων για όλες τις εφαρμογές</string>
@@ -176,7 +169,7 @@
     <string name="settings_detail_log">Λεπτομερές αρχείο καταγραφής εντοπισμού σφαλμάτων</string>
     <string name="settings_max_log_size">Μέγεθος καταγραφέα buffer</string>
     <string name="settings_hide_icon">Απόκρυψη εικονιδίου ενότητας από το πρόγραμμα εκκίνησης</string>
-    <string name="settings_hide_icon_summary">Μπορείτε ακόμα να ανοίξετε την εφαρμογή στο Xposed manager</string>
+    <string name="settings_hide_icon_summary">Μπορείτε ακόμα να ανοίξετε την εφαρμογή στον διαχειριστή root</string>
     <string name="settings_bypass_risky_package_warning">Προειδοποίηση παράκαμψης επικίνδυνου πακέτου</string>
     <string name="settings_bypass_risky_package_warning_summary">Σημειώστε ότι οι προγραμματιστές δεν φέρουν ευθύνη για προβλήματα που σχετίζονται με επικίνδυνα πακέτα και ενδέχεται να προκύψουν πριν ή μετά την ενεργοποίηση αυτής της λειτουργίας</string>
     <string name="settings_disable_activity_launch_protection">Απενεργοποίηση προστασίας εκκίνησης δραστηριότητας</string>
@@ -193,15 +186,12 @@
     <string name="settings_enable_internet_summary">Αυτή η εφαρμογή θα χάσει όλες τις λειτουργίες που σχετίζονται με το Διαδίκτυο όταν απενεργοποιήσετε αυτήν την επιλογή.</string>
     <string name="settings_default_config">Διαμόρφωση εφαρμογής για νέες εφαρμογές</string>
     <string name="settings_default_config_summary">Αυτό θα εφαρμόσει την καθορισμένη διαμόρφωση σε όλες τις νέες εφαρμογές, αλλά θα διατηρήσει την υπάρχουσα διαμόρφωση για τις νέες εφαρμογές, εάν έχετε εφαρμόσει κάτι πριν.</string>
-    <string name="settings_webview_protection">Προστασία WebView</string>
-    <string name="settings_webview_protection_summary">Αυτό θα προσθέσει επιπλέον προστασία για σφάλματα που προκαλούνται από την απόκρυψη/στόχευση του WebView ή των προγραμμάτων περιήγησης</string>
     <string name="settings_language">Γλώσσα</string>
     <string name="settings_translate">Συμμετοχή στη μετάφραση</string>
     <string name="settings_translate_summary">Βοηθήστε μας να μεταφράσουμε το %s στη γλώσσα σας</string>
     <string name="settings_theme">Θέμα</string>
     <string name="settings_system_theme_color">Χρώμα θέματος συστήματος</string>
     <string name="settings_theme_color">Χρώμα θέματος</string>
-    <string name="settings_dark_theme">Σκούρο θέμα</string>
     <string name="settings_pure_black_dark_theme">Καθαρό μαύρο σκούρο θέμα</string>
     <string name="settings_pure_black_dark_theme_summary">Χρήση καθαρού μαύρου θέματος εάν είναι ενεργοποιημένο το σκούρο θέμα</string>
     <string name="settings_service">Υπηρεσία</string>
@@ -214,17 +204,17 @@
     <string name="settings_force_clean_env_toast_successful">Το περιβάλλον εκτέλεσης εκκαθαρίστηκε</string>
     <string name="settings_update">Ενημέρωση</string>
     <string name="settings_disable_update">Απενεργοποίηση ειδοποίησης ενημέρωσης</string>
-    <string name="settings_receive_beta_update">Λήψη ενημέρωσης beta</string>
-    <string name="settings_receive_beta_update_summary">Η έκδοση beta μπορεί να είναι ασταθής</string>
     <!-- Bulk config wizard -->
     <string name="title_bulk_config_wizard">Οδηγός μαζικής διαμόρφωσης</string>
     <!-- About -->
-    <string name="about_description">        Αν και είναι λάθος να ανιχνεύεται η εγκατάσταση συγκεκριμένης εφαρμογής, δεν παρέχει κάθε εφαρμογή που χρησιμοποιεί root υποστήριξη για τυχαίο ονόμα πακέτου. Σε αυτήν την περίπτωση, οι ανιχνευμένες εφαρμογές που χρησιμοποιούν root (όπως η Ψεύτικη Τοποθεσία και η Απομόνωση Αποθήκευσης) είναι ίσες με την ίδια ανίχνευση root.\n\nΤαυτόχρονα, ορισμένες έξυπνες εφαρμογές χρησιμοποιούν διάφορα κενά για να αποκτήσουν τη λίστα εφαρμογών σας, ώστε να μπορούν να σχεδιάσουν μια προσωπικότητα για εσάς.\n\nΑυτή η ενότητα παρέχει ορισμένες μεθόδους για να ελέγξετε εάν έχετε ήδη αποκρύψει καλά τη λίστα εφαρμογών σας. Επίσης, μπορεί να λειτουργήσει ως ενότητα Xposed για την απόκρυψη ορισμένων εφαρμογών ή την απόρριψη αιτημάτων λίστας εφαρμογών για την προστασία του απορρήτου σας.
+    <string name="about_description">
+        Αν και δεν είναι σωστό να ανιχνεύεται η εγκατάσταση συγκεκριμένων εφαρμογών, δεν παρέχει κάθε εφαρμογή που χρησιμοποιεί root υποστήριξη για τυχαίο όνομα πακέτου. Σε αυτή την περίπτωση, οι εφαρμογές που χρησιμοποιούν root και ανιχνεύονται (όπως το Fake Location και το Storage Isolation) είναι ίσες με την ίδια ανίχνευση root.\n\nΤαυτόχρονα, ορισμένες έξυπνες εφαρμογές χρησιμοποιούν διάφορα κενά ασφαλείας για να αποκτήσουν τη λίστα των εφαρμογών σας και να δημιουργήσουν το προφίλ σας.\n\nΑυτή η ενότητα παρέχει μεθόδους για να ελέγξετε αν έχετε αποκρύψει σωστά τη λίστα των εφαρμογών σας. Μπορεί επίσης να λειτουργήσει ως ενότητα Zygisk, αποκρύπτοντας ορισμένες εφαρμογές ή απορρίπτοντας αιτήματα πρόσβασης στη λίστα εφαρμογών, ώστε να προστατεύει το απόρρητό σας.
     </string>
     <string name="about_fork_description">        Το αρχικό έργο HMA έχει γίνει κλειστού κώδικα και ο τελευταίος κώδικάς τους δεν περιείχε ορισμένες από τις τελευταίες αλλαγές, επομένως δημιούργησα αυτό το fork για να το συνεχίσω ξανά ως ανοιχτού κώδικα.
     </string>
     <string name="about_how_to_use_title">Πώς να χρησιμοποιήσετε αυτήν την ενότητα</string>
-    <string name="about_how_to_use_description_1">        Μπορείτε να δημιουργήσετε πρότυπα στο \"Διαχείριση προτύπων\".\nΣτη συνέχεια, εφαρμόστε τα πρότυπα σε εφαρμογές στο \"Διαχείριση εφαρμογών\". (Μπορείτε επίσης να επιλέξετε επιπλέον εφαρμογές για στόχους.)\nΠρέπει και ΜΟΝΟ πρέπει να επιλέξετε το \"Πλαίσιο συστήματος\" στο πεδίο ενότητας Xposed / λίστα επιτρεπόμενων.
+    <string name="about_how_to_use_description_1">
+        Μπορείτε να δημιουργήσετε πρότυπα στο \"Διαχείριση προτύπων\".\nΣτη συνέχεια, εφαρμόστε τα πρότυπα σε εφαρμογές στο \"Διαχείριση εφαρμογών\". (Μπορείτε επίσης να επιλέξετε επιπλέον εφαρμογές ως στόχους.)
     </string>
     <string name="about_how_to_use_description_2">        Η τροποποίηση διαμόρφωσης είναι αποτελεσματική σε πραγματικό χρόνο.
     </string>
