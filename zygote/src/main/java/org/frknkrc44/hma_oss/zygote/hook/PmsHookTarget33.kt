@@ -9,7 +9,7 @@ import com.v7878.unsafe.Reflection.getDeclaredMethod
 import icu.nullptr.hidemyapplist.common.OSUtils
 import org.frknkrc44.hma_oss.zygote.service.SystemServerHook
 import org.frknkrc44.hma_oss.zygote.util.CollectionUtils.firstOrNullWithType
-import org.frknkrc44.hma_oss.zygote.util.CollectionUtils.lastOrNullWithType
+import org.frknkrc44.hma_oss.zygote.util.CollectionUtils.firstWithType
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logD
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logI
 import org.frknkrc44.hma_oss.zygote.util.ServiceUtils.binderLocalScope
@@ -125,24 +125,20 @@ open class PmsHookTarget33 : PmsHookTargetBase() {
                 )
             }
 
-            // checkUidPermission is the only uid-scoped surface that is not a package query: a
-            // caller that cannot resolve a uid still learns from it which permissions that uid
-            // holds. "uid exists but has no package" is exactly the inconsistency detectors look
-            // for, so it has to be filtered wherever it can be answered:
-            //  - IPackageManagerBase is the AIDL implementation, so app -> binder calls land here
-            //    (on Android 14+ ComputerEngine is a snapshot class whose parent is Object, it is
-            //    not on the binder path at all),
-            //  - ComputerEngine answers in-process callers,
-            //  - PermissionManagerService has an (userId, permName, uid) overload, so the uid is
-            //    the last int argument, not the first one.
-            for (clazz in CHECK_UID_PERMISSION_CLASSES) {
-                hookBefore(clazz, "checkUidPermission") { methodName, frame, returnValue ->
-                    val uid = frame.dumpArgs().lastOrNullWithType<Int>() ?: return@hookBefore
+            hookBefore(
+                arrayOf(COMPUTER_ENGINE_CLASS, PERMISSION_MANAGER_SERVICE_CLASS),
+                arrayOf("checkUidPermission"),
+            ) { methodName, frame, returnValue ->
+                val uid = frame.dumpArgs().firstWithType<Int>()
 
-                    if (isUidQueryHidden(methodName, uid)) {
-                        returnValue.result = PackageManager.PERMISSION_DENIED
-                    }
-                }
+                applyPackageHiding(
+                    methodName,
+                    returnValue,
+                    { Binder.getCallingUid() },
+                    { getPackagesForUidLocal(pms, uid).firstOrNull() },
+                    ::getPackagesForUidLocal,
+                    PackageManager.PERMISSION_DENIED
+                )
             }
 
             loadUidReverseLookupHooks()
@@ -244,12 +240,6 @@ open class PmsHookTarget33 : PmsHookTargetBase() {
             COMPUTER_ENGINE_CLASS,
             IPACKAGE_MANAGER_BASE_CLASS,
             PACKAGE_MANAGER_INTERNAL_BASE_CLASS,
-        )
-
-        val CHECK_UID_PERMISSION_CLASSES = arrayOf(
-            IPACKAGE_MANAGER_BASE_CLASS,
-            COMPUTER_ENGINE_CLASS,
-            PERMISSION_MANAGER_SERVICE_CLASS,
         )
     }
 }
