@@ -115,7 +115,20 @@ tasks.register("clean", Delete::class) {
 
 fun Project.createProvidedSigningConfig(android: CommonExtension): ApkSigningConfig? {
     val keystorePath = localProperties.getProperty("fileDir") ?: return null
-
+    val keystoreFile = file(keystorePath)
+    // CI without the signing secrets writes an empty key.jks, and keytool then fails the whole
+    // build. Fall back to the debug key instead, so the manager APK and the bundled manager.apk
+    // inside the module keep the same signature.
+    if (!keystoreFile.isFile || keystoreFile.length() < 1024L) {
+        logger.lifecycle("Provided signing key is missing or empty, falling back to the debug key")
+        return null
+    }
+    if (localProperties.getProperty("storePassword").isNullOrEmpty() ||
+        localProperties.getProperty("keyAlias").isNullOrEmpty()
+    ) {
+        logger.lifecycle("Provided signing key has no credentials, falling back to the debug key")
+        return null
+    }
     logger.lifecycle("Using provided signing key")
 
     return android.signingConfigs.create("config").apply {
