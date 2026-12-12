@@ -24,6 +24,8 @@ class BulkHooker {
 
     internal val hooks = ConcurrentHashMap<String, MutableSet<HookElement>>()
 
+    private val hookedExecutables = ConcurrentHashMap.newKeySet<Executable>()
+
     internal fun isHookAvailable(clazz: String, method: String) = findHookElement(clazz, method) != null
 
     private fun findHookElement(clazz: String, method: String) =
@@ -269,6 +271,13 @@ class BulkHooker {
     private fun hookExecutable(executable: Executable?, element: HookElement): Boolean {
         // do not apply next hooks when null object received or the previous hook was crashed
         if (executable == null || hooksWasCrashed) return false
+
+        // the same method can be resolved through several class names (a base class method is
+        // visible from every subclass), hooking it twice crashes the whole hooker
+        if (!hookedExecutables.add(executable)) {
+            logI(ZygoteEntry.TAG) { "Already hooked, skipping: $executable" }
+            return false
+        }
 
         logD(ZygoteEntry.TAG) { "Hooking on $executable" }
 

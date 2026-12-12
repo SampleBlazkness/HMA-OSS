@@ -14,7 +14,11 @@ import org.frknkrc44.hma_oss.zygote.util.ZLUtils.dumpArgs
 import org.frknkrc44.hma_oss.zygote.util.ZLUtils.getArgument
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.APPS_FILTER_IMPL_CLASS
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.COMPUTER_CLASS
+import org.frknkrc44.hma_oss.zygote.util.Logcat.logD
+import org.frknkrc44.hma_oss.zygote.util.UidPackageIndex
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.COMPUTER_ENGINE_CLASS
+import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.IPACKAGE_MANAGER_BASE_CLASS
+import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.PACKAGE_MANAGER_INTERNAL_BASE_CLASS
 import java.lang.reflect.Method
 
 @SuppressLint("PrivateApi")
@@ -111,7 +115,111 @@ open class PmsHookTarget33 : PmsHookTargetBase() {
                     true,
                 )
             }
+
+            loadUidReverseLookupHooks()
         }
+    }
+
+    /**
+     * UID -> package name reverse lookups leak the package name of an app that the package
+     * filters hide, so they are filtered the same way. This is the part the standalone uidhide
+     * module did and upstream still lacks: it only filters `getNamesForUids` on
+     * `package_native`, while an app asks the `package` service.
+     *
+     * The same method can be reached through several class names, and BulkHooker now refuses to
+     * hook one executable twice, so every candidate class is safe to list here.
+     */
+    private fun loadUidReverseLookupHooks() {
+        hooker.apply {
+            for (clazz in UID_QUERY_CLASSES) {
+                hookBefore(clazz, "getNameForUid", 1) { methodName, frame, hookData ->
+                    val targetUid = frame.getArgument(1) as? Int ?: return@hookBefore
+
+                    if (isUidQueryHidden(methodName, targetUid)) {
+                        hookData.result = null
+                    }
+                }
+
+                hookBefore(clazz, "getPackagesForUid", 1) { methodName, frame, hookData ->
+                    val targetUid = frame.getArgument(1) as? Int ?: return@hookBefore
+
+                    if (isUidQueryHidden(methodName, targetUid)) {
+                        hookData.result = null
+                    }
+                }
+
+                hookAfter(clazz, "getNamesForUids", 1) { methodName, frame, hookData ->
+                    val uids = frame.getArgument(1) as? IntArray ?: return@hookAfter
+                    val names = hookData.result as? Array<Any?> ?: return@hookAfter
+
+                    var changed = false
+
+                    for (index in uids.indices) {
+                        if (index >= names.size) break
+                        if (names[index] == null) continue
+                        if (!isUidQueryHidden(methodName, uids[index])) continue
+
+                        names[index] = null
+                        changed = true
+                    }
+
+                    if (changed) {
+                        hookData.result = names
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * True when the packages of [targetUid] must stay hidden from whoever is asking through
+     * [methodName].
+     *
+     * Both sides are resolved from `packages.list` instead of the package service: calling back
+     * into `getPackagesForUid` from here re-enters the hook that is asking, and the nested call
+     * answers with whatever caller identity it happens to carry. That made this decision flip for
+     * a few seconds at a time, which a detector reads as "an app is hidden sometimes".
+     */
+    private fun isUidQueryHidden(methodName: String, targetUid: Int): Boolean {
+        val callingUid = Binder.getCallingUid()
+
+        // system, root and every other non-app caller keeps the real answer
+        if (callingUid < ORDINARY_UID_START) return false
+        if (targetUid < ORDINARY_UID_START) return false
+        // an app must always be able to resolve its own uid
+        if (targetUid == callingUid) return false
+
+        val callingApps = UidPackageIndex.packages(callingUid)
+        if (callingApps.isEmpty()) return false
+
+        for (targetApp in UidPackageIndex.packages(targetUid)) {
+            if (dataHolder.shouldHideFromUid(callingUid, targetApp) == true) {
+                service.increasePMFilterCount(callingUid)
+                logD(TAG) { "@$methodName caller cache: $callingUid => $targetUid ($targetApp)" }
+                return true
+            }
+
+            val caller = callingApps.firstOrNull { service.shouldHide(it, targetApp) }
+
+            if (caller != null) {
+                dataHolder.putShouldHideUidCache(callingUid, caller, targetApp)
+                service.increasePMFilterCount(caller)
+                logD(TAG) { "@$methodName uid query: $caller => $targetUid ($targetApp)" }
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private companion object {
+        const val ORDINARY_UID_START = 10_000
+
+        val UID_QUERY_CLASSES = arrayOf(
+            COMPUTER_ENGINE_CLASS,
+            IPACKAGE_MANAGER_BASE_CLASS,
+            PACKAGE_MANAGER_INTERNAL_BASE_CLASS,
+        )
     }
 
     @Suppress("UNCHECKED_CAST")
