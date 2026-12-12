@@ -1,6 +1,7 @@
 package org.frknkrc44.hma_oss.zygote.hook
 
 import android.annotation.SuppressLint
+import android.content.pm.PackageManager
 import android.os.Binder
 import android.os.Build
 import androidx.annotation.RequiresApi
@@ -8,6 +9,7 @@ import com.v7878.unsafe.Reflection.getDeclaredMethod
 import icu.nullptr.hidemyapplist.common.OSUtils
 import org.frknkrc44.hma_oss.zygote.service.SystemServerHook.classLoader
 import org.frknkrc44.hma_oss.zygote.util.CollectionUtils.firstOrNullWithType
+import org.frknkrc44.hma_oss.zygote.util.CollectionUtils.lastOrNullWithType
 import org.frknkrc44.hma_oss.zygote.util.ServiceUtils.binderLocalScope
 import org.frknkrc44.hma_oss.zygote.util.ServiceUtils.getPackageNameFromPackageSettings
 import org.frknkrc44.hma_oss.zygote.util.ZLUtils.dumpArgs
@@ -19,6 +21,7 @@ import org.frknkrc44.hma_oss.zygote.util.UidPackageIndex
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.COMPUTER_ENGINE_CLASS
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.IPACKAGE_MANAGER_BASE_CLASS
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.PACKAGE_MANAGER_INTERNAL_BASE_CLASS
+import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.PERMISSION_MANAGER_SERVICE_CLASS
 import java.lang.reflect.Method
 
 @SuppressLint("PrivateApi")
@@ -114,6 +117,16 @@ open class PmsHookTarget33 : PmsHookTargetBase() {
                     },
                     true,
                 )
+            }
+
+            for (clazz in CHECK_UID_PERMISSION_CLASSES) {
+                hookBefore(clazz, "checkUidPermission") { methodName, frame, hookData ->
+                    val uid = frame.dumpArgs().lastOrNullWithType<Int>() ?: return@hookBefore
+
+                    if (isUidQueryHidden(methodName, uid)) {
+                        hookData.result = PackageManager.PERMISSION_DENIED
+                    }
+                }
             }
 
             loadUidReverseLookupHooks()
@@ -219,6 +232,12 @@ open class PmsHookTarget33 : PmsHookTargetBase() {
             COMPUTER_ENGINE_CLASS,
             IPACKAGE_MANAGER_BASE_CLASS,
             PACKAGE_MANAGER_INTERNAL_BASE_CLASS,
+        )
+
+        val CHECK_UID_PERMISSION_CLASSES = arrayOf(
+            IPACKAGE_MANAGER_BASE_CLASS,
+            COMPUTER_ENGINE_CLASS,
+            PERMISSION_MANAGER_SERVICE_CLASS,
         )
     }
 
