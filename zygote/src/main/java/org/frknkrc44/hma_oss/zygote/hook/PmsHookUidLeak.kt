@@ -1,17 +1,14 @@
 package org.frknkrc44.hma_oss.zygote.hook
 
 import android.annotation.SuppressLint
-import android.content.pm.PackageManager
 import android.os.Binder
 import android.os.Build
 import androidx.annotation.RequiresApi
 import com.v7878.unsafe.invoke.EmulatedStackFrame
 import org.frknkrc44.hma_oss.zygote.service.HookData
 import org.frknkrc44.hma_oss.zygote.service.SystemServerHook
-import org.frknkrc44.hma_oss.zygote.util.CollectionUtils.lastOrNullWithType
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logD
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logI
-import org.frknkrc44.hma_oss.zygote.util.ZLUtils.dumpArgs
 import org.frknkrc44.hma_oss.zygote.util.ZLUtils.getArgument
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.COMPUTER_ENGINE_CLASS
 import org.json.JSONObject
@@ -25,9 +22,6 @@ import java.lang.reflect.Executable
  * 1. uid -> package name (`getNameForUid`, `getPackagesForUid`, `getNamesForUids`).
  *    Upstream [PmsHookPMN] only hooks `getNamesForUids` on the `package_native` object, which is the
  *    zygote / ActivityThread path; an application asks the `package` service instead.
- * 2. `checkUidPermission`. A caller that cannot resolve a uid still learns from it which permissions
- *    that uid holds, while `getPackagesForUid` reports nothing, and that pair is what a detector
- *    reports as a hidden app.
  *
  * Two rules are kept identical to the standalone module on purpose:
  *
@@ -86,18 +80,6 @@ class PmsHookUidLeak : IFrameworkHook {
             }
         }
 
-        // AIDL side (`package` service) and in-process side; PermissionManagerService itself is
-        // already covered by upstream PermissionManagerHook.
-        for (clazz in CHECK_UID_PERMISSION_CLASSES) {
-            hookBeforeAll(clazz, "checkUidPermission") { methodName, frame, hookData ->
-                val targetUid = frame.dumpArgs().lastOrNullWithType<Int>() ?: return@hookBeforeAll
-                val callingUid = Binder.getCallingUid()
-                if (!isHidden(callingUid, targetUid)) return@hookBeforeAll
-                hookData.result = PackageManager.PERMISSION_DENIED
-                logD(TAG) { "@$methodName: $callingUid => $targetUid denied" }
-            }
-        }
-
         logI(TAG) { "uid hiding hooks installed" }
     }
 
@@ -139,23 +121,19 @@ class PmsHookUidLeak : IFrameworkHook {
         }
     }
 
-    /** Every declaration of [methodName] on [className] and its superclasses, like hookAllMethods. */
+    /** Every declaration of [methodName] on [className], like `XposedBridge.hookAllMethods`. */
     private fun methods(className: String, methodName: String): List<Executable> {
-        var clazz: Class<*>? = try {
+        val clazz: Class<*> = try {
             SystemServerHook.classLoader.loadClass(className)
         } catch (cause: Throwable) {
             logD(TAG) { "Class $className not found" }
             return emptyList()
         }
 
-        val found = ArrayList<Executable>()
-        while (clazz != null && clazz != Any::class.java) {
-            for (method in clazz.declaredMethods) {
-                if (method.name == methodName) found.add(method)
-            }
-            clazz = clazz.superclass
-        }
-        return found
+        // Only what this very class declares, exactly like `XposedBridge.hookAllMethods`. Walking the
+        // superclass chain would register the same method twice, because every candidate class in
+        // [UID_QUERY_CLASSES] is visited on its own.
+        return clazz.declaredMethods.filter { it.name == methodName }
     }
 
     private fun isHidden(callerUid: Int, targetUid: Int): Boolean {
@@ -184,10 +162,6 @@ class PmsHookUidLeak : IFrameworkHook {
             PACKAGE_MANAGER_INTERNAL_BASE,
         )
 
-        val CHECK_UID_PERMISSION_CLASSES = arrayOf(
-            IPACKAGE_MANAGER_BASE,
-            COMPUTER_ENGINE_CLASS,
-        )
     }
 
     /**
@@ -245,13 +219,22 @@ class PmsHookUidLeak : IFrameworkHook {
             return hidden
         }
 
+        private var resolved: File? = null
+
         private fun findConfig(): File? {
+            val cached = resolved
+            if (cached != null && cached.isFile) return cached
+
             val dirs = File("/data/misc").listFiles() ?: return null
             for (dir in dirs) {
                 if (!dir.isDirectory || !dir.name.startsWith("hide_my_applist_")) continue
                 val config = File(dir, "config.json")
-                if (config.isFile) return config
+                if (config.isFile) {
+                    resolved = config
+                    return config
+                }
             }
+            resolved = null
             return null
         }
     }
