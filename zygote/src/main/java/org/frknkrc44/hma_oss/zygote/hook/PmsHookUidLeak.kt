@@ -14,8 +14,6 @@ import org.frknkrc44.hma_oss.zygote.util.Logcat.logI
 import org.frknkrc44.hma_oss.zygote.util.ZLUtils.dumpArgs
 import org.frknkrc44.hma_oss.zygote.util.ZLUtils.getArgument
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.COMPUTER_ENGINE_CLASS
-import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.IPACKAGE_MANAGER_BASE_CLASS
-import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.PACKAGE_MANAGER_INTERNAL_BASE_CLASS
 import org.json.JSONObject
 import java.io.File
 import java.lang.reflect.Executable
@@ -177,14 +175,17 @@ class PmsHookUidLeak : IFrameworkHook {
     private companion object {
         const val ORDINARY_UID_START = 10_000
 
+        const val IPACKAGE_MANAGER_BASE = "com.android.server.pm.IPackageManagerBase"
+        const val PACKAGE_MANAGER_INTERNAL_BASE = "com.android.server.pm.PackageManagerInternalBase"
+
         val UID_QUERY_CLASSES = arrayOf(
             "com.android.server.pm.ComputerEngine",
-            IPACKAGE_MANAGER_BASE_CLASS,
-            PACKAGE_MANAGER_INTERNAL_BASE_CLASS,
+            IPACKAGE_MANAGER_BASE,
+            PACKAGE_MANAGER_INTERNAL_BASE,
         )
 
         val CHECK_UID_PERMISSION_CLASSES = arrayOf(
-            IPACKAGE_MANAGER_BASE_CLASS,
+            IPACKAGE_MANAGER_BASE,
             COMPUTER_ENGINE_CLASS,
         )
     }
